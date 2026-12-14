@@ -2,21 +2,27 @@
 
 namespace Moox\LoginLink\Models;
 
-use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Str;
-use Override;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Moox\LoginLink\Services\RedemptionHandlerRegistry;
 
 class LoginLink extends Model
 {
     protected $table = 'login_links';
 
+    protected $attributes = [
+        'process' => RedemptionHandlerRegistry::DEFAULT_PROCESS,
+    ];
+
     protected $fillable = [
+        'panel_id',
+        'process',
         'user_type',
         'user_id',
+        'subject_type',
+        'subject_id',
+        'payload',
         'email',
-        'token',
         'expires_at',
         'used_at',
         'user_agent',
@@ -26,40 +32,31 @@ class LoginLink extends Model
     protected $casts = [
         'expires_at' => 'datetime',
         'used_at' => 'datetime',
+        'payload' => 'array',
     ];
 
-    public function __construct(array $attributes = [])
+    /**
+     * Legacy authenticatable morph retained for backwards compatibility.
+     */
+    public function user(): MorphTo
     {
-        parent::__construct($attributes);
-
-        // TODO: Add the appends here.
-        // $this->appends = [
-        // ];
-    }
-
-    #[Override]
-    protected static function boot()
-    {
-        parent::boot();
-
-        LoginLink::creating(function ($item): void {
-            if (empty($item->token)) {
-                $item->token = Str::random(40);
-            }
-        });
+        return $this->morphTo();
     }
 
     /**
-     * Get the owning user model.
-     *
-     * TODO: Doing a fallback to the User model for now, but this is not ideal.
+     * Polymorphic subject of the link process (authenticatable for login; arbitrary for others).
      */
-    public function user(): BelongsTo
+    public function subject(): MorphTo
     {
-        if (property_exists($this, 'user_type') && $this->user_type !== null) {
-            return $this->belongsTo($this->user_type, 'user_id');
-        } else {
-            return $this->belongsTo(User::class, 'user_id');
-        }
+        return $this->morphTo();
+    }
+
+    public function processDefinition(): ?LoginLinkProcess
+    {
+        $slug = is_string($this->process) && $this->process !== ''
+            ? $this->process
+            : RedemptionHandlerRegistry::DEFAULT_PROCESS;
+
+        return LoginLinkProcess::query()->where('slug', $slug)->first();
     }
 }

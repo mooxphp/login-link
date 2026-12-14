@@ -2,33 +2,48 @@
 
 namespace Moox\LoginLink\Resources;
 
+use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
-use Filament\Actions\EditAction;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
-use Filament\Resources\Resource;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Support\Facades\Config;
-use Moox\Core\Traits\Base\BaseInResource;
+use Moox\Core\Entities\Items\Item\BaseItemResource;
 use Moox\Core\Traits\Tabs\HasResourceTabs;
 use Moox\LoginLink\Models\LoginLink;
 use Moox\LoginLink\Resources\LoginLinkResource\Pages\ListPage;
-use Moox\LoginLink\Resources\LoginLinkResource\Widgets\LoginLinkWidgets;
+use Moox\LoginLink\Services\LoginLinkService;
 use Override;
 
-class LoginLinkResource extends Resource
+class LoginLinkResource extends BaseItemResource
 {
-    use BaseInResource;
     use HasResourceTabs;
 
     protected static ?string $model = LoginLink::class;
 
     protected static string|\BackedEnum|null $navigationIcon = 'gmdi-lock-clock-o';
+
+    public static function enableCreate(): bool
+    {
+        return false;
+    }
+
+    public static function enableEdit(): bool
+    {
+        return false;
+    }
+
+    public static function enableView(): bool
+    {
+        return false;
+    }
 
     #[Override]
     public static function form(Schema $schema): Schema
@@ -43,10 +58,6 @@ class LoginLinkResource extends Resource
                     ->maxLength(255),
                 TextInput::make('user_agent')
                     ->label(__('core::user.user_agent'))
-                    ->maxLength(255)
-                    ->columnSpan(2),
-                TextInput::make('token')
-                    ->label(__('core::login-link.token'))
                     ->maxLength(255)
                     ->columnSpan(2),
                 DateTimePicker::make('expires_at')
@@ -84,18 +95,25 @@ class LoginLinkResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->defaultSort('id', 'desc')
             ->columns([
                 IconColumn::make('used')
-                    ->label(__('core::core.valid'))
-                    ->icons([
-                        'heroicon-o-x-circle' => fn ($record): bool => empty($record->used_at),
-                        'heroicon-o-check-circle' => fn ($record): bool => ! empty($record->used_at),
-                    ])
-                    ->tooltip(fn ($record): string => empty($record->used_at) ? 'Not Used' : 'Used')
+                    ->label(__('login-link::translations.used'))
+                    ->state(fn ($record): bool => ! empty($record->used_at))
+                    ->boolean()
+                    ->trueIcon('heroicon-o-check-circle')
+                    ->falseIcon('heroicon-o-x-circle')
+                    ->tooltip(fn ($record): string => empty($record->used_at)
+                        ? __('login-link::translations.used_no')
+                        : __('login-link::translations.used_yes'))
                     ->sortable(),
                 TextColumn::make('email')
                     ->label(__('core::user.email'))
                     ->sortable(),
+                TextColumn::make('process')
+                    ->label(__('login-link::translations.slug'))
+                    ->sortable()
+                    ->toggleable(),
                 TextColumn::make('created_at')
                     ->label(__('core::core.created_at'))
                     ->since()
@@ -117,7 +135,30 @@ class LoginLinkResource extends Resource
                     ->sortable(),
             ])
             ->recordActions([
-                EditAction::make(),
+                Action::make('resend')
+                    ->label(__('login-link::translations.resend'))
+                    ->icon('heroicon-o-arrow-path')
+                    ->color('gray')
+                    ->requiresConfirmation()
+                    ->visible(fn (LoginLink $record): bool => $record->used_at === null && $record->expires_at?->isFuture())
+                    ->action(function (LoginLink $record): void {
+                        $newLink = app(LoginLinkService::class)->resendLink($record, request());
+
+                        if (! $newLink) {
+                            Notification::make()
+                                ->danger()
+                                ->title(__('login-link::translations.resend_failed'))
+                                ->send();
+
+                            return;
+                        }
+
+                        Notification::make()
+                            ->success()
+                            ->title(__('login-link::translations.resend_sent'))
+                            ->send();
+                    }),
+                DeleteAction::make(),
             ])
             ->toolbarActions([
                 DeleteBulkAction::make(),
@@ -143,9 +184,7 @@ class LoginLinkResource extends Resource
     #[Override]
     public static function getWidgets(): array
     {
-        return [
-            LoginLinkWidgets::class,
-        ];
+        return [];
     }
 
     #[Override]
@@ -182,5 +221,11 @@ class LoginLinkResource extends Resource
     public static function getNavigationGroup(): ?string
     {
         return config('login-link.navigation_group');
+    }
+
+    #[Override]
+    public static function getNavigationSort(): ?int
+    {
+        return 20;
     }
 }
